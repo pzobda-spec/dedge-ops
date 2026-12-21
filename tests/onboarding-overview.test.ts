@@ -40,3 +40,21 @@ test('TTV keeps a go-live on the six-month anniversary and excludes later ones',
   assert.equal(result.ttvExcludedOverSixMonths, 1)
   assert.equal(result.averageTtvDays, 183.5)
 })
+
+test('TTV prefers the first In Progress date and counts only included Zoho fallbacks', () => {
+  const result = getOnboardingOverviewMetrics([
+    { ...project('live', '2026-01-01', '2026-09-11'), firstInProgressDate: '2026-09-01' },
+    { ...project('live', null, '2026-09-01'), firstInProgressDate: '2026-09-01' },
+    project('live', '2026-09-01', '2026-09-21'),
+    project('live', '2026-09-01', '2026-09-30'),
+    project('live', '2026-01-01', '2026-09-30'),
+    { ...project('live', '2026-09-01', '2026-09-05'), firstInProgressDate: '2026-09-06' },
+  ], '2026-09')
+
+  assert.equal(result.goLives, 6)
+  assert.equal(result.ttvSamples, 4)
+  assert.equal(result.ttvFallbackSamples, 2)
+  assert.equal(result.ttvExcludedOverSixMonths, 1)
+  assert.equal(result.averageTtvDays, 14.75)
+  assert.equal(result.medianTtvDays, 15)
+})

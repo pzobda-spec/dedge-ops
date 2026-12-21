@@ -292,7 +292,7 @@ export default function MesProjetsPage() {
       setLoading(true)
       setError(null)
       try {
-        const response = await fetch('/api/zoho/projects', { signal: controller.signal })
+        const response = await fetch('/api/zoho/projects?view=metrics', { signal: controller.signal })
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
         const data = await response.json() as { projects?: OnboardingProject[] }
         if (!Array.isArray(data.projects)) throw new Error(t('Réponse invalide'))
@@ -498,7 +498,7 @@ export default function MesProjetsPage() {
               </div>
             </div>
 
-            <div className="mt-3 grid grid-cols-4 gap-1.5 sm:gap-2 xl:grid-cols-8">
+            <div className="mt-3 grid grid-cols-4 gap-1.5 sm:gap-2 xl:grid-cols-9">
               <OverviewStat label={t('Actifs')} value={reportMetrics.active} detail={t('In Progress + Pending')} />
               <OverviewStat label={t('In Progress')} value={reportMetrics.inProgress} />
               <OverviewStat label={t('Pending')} value={reportMetrics.pending} />
@@ -506,13 +506,14 @@ export default function MesProjetsPage() {
               <OverviewStat label="Standby" value={reportMetrics.standby} />
               <OverviewStat label={t('Démarrages')} value={reportMetrics.starts} />
               <OverviewStat label={t('Go-live')} value={reportMetrics.goLives} />
-              <OverviewStat label={t('TTV moyen')} value={compactTtvLabel(reportMetrics.averageTtvDays, locale)} detail={`${reportMetrics.ttvSamples}/${reportMetrics.goLives} ≤ 6 ${t('mois')}`} />
+              <OverviewStat label={t('TTV moyen')} value={compactTtvLabel(reportMetrics.averageTtvDays, locale)} detail={`${reportMetrics.ttvSamples}/${reportMetrics.goLives} · ${reportMetrics.ttvFallbackSamples} ${t('avec date de début Zoho')}`} />
+              <OverviewStat label={t('TTV médian')} value={compactTtvLabel(reportMetrics.medianTtvDays, locale)} />
             </div>
           </section>
 
           <section className="space-y-2" aria-label={t('Équipe implémentation · détail par onboarder')}>
             <div className="overflow-x-auto rounded-xl border border-[#e6e0eb] bg-white">
-              <table className="w-full min-w-[840px] text-sm">
+              <table className="w-full min-w-[960px] text-sm">
                 <caption className="px-4 py-3 text-left text-sm font-semibold text-[#1f1f1f]">{t('Équipe implémentation · détail par onboarder')}</caption>
                 <thead className="border-y border-[#ededed] bg-[#f7f7f7] text-xs text-[#696969]"><tr>
                   <th className="px-3 py-2 text-left font-medium">{t('Onboarder')}</th>
@@ -524,7 +525,9 @@ export default function MesProjetsPage() {
                   <th className="px-3 py-2 text-right font-medium">{t('Démarrages')}</th>
                   <th className="px-3 py-2 text-right font-medium">{t('Go-live')}</th>
                   <th className="px-3 py-2 text-right font-medium">{t('TTV moyen')}</th>
+                  <th className="px-3 py-2 text-right font-medium">{t('TTV médian')}</th>
                   <th className="px-3 py-2 text-right font-medium">{t('Échantillon TTV')}</th>
+                  <th className="px-3 py-2 text-right font-medium">{t('Replis sur date Zoho')}</th>
                 </tr></thead>
                 <tbody className="divide-y divide-[#ededed]">
                   {implementationRows.map(({ owner, metrics: row }) => <tr key={owner} className={reportScope === `owner:${owner}` ? 'bg-[#f7f3fc]' : ''}>
@@ -537,12 +540,14 @@ export default function MesProjetsPage() {
                     <td className="px-3 py-2.5 text-right tabular-nums">{row.starts}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{row.goLives}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{ttvLabel(row.averageTtvDays, locale)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{ttvLabel(row.medianTtvDays, locale)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{row.ttvSamples}/{row.goLives}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{row.ttvFallbackSamples}</td>
                   </tr>)}
                 </tbody>
               </table>
             </div>
-            <p className="text-xs leading-5 text-[#696969]">{t('Périmètre commun aux indicateurs et à la liste. Statuts et responsables actuels ; démarrages = start_date Zoho ; go-live = Live date dans le mois. TTV = start_date → Live date, projets de plus de six mois exclus de la moyenne. Un projet Zoho par produit, même pour un hôtel commun.')}</p>
+            <p className="text-xs leading-5 text-[#696969]">{t('Périmètre commun aux indicateurs et à la liste. Statuts et responsables actuels. Les démarrages et les go-lives du mois utilisent les champs Zoho. Le TTV va du premier passage en cours au go-live, avec repli sur la date de début Zoho. Les durées de plus de six mois sont exclues du TTV. Un projet Zoho par produit, même pour un hôtel commun.')}</p>
           </section>
 
           <section aria-labelledby="kpi-heading">

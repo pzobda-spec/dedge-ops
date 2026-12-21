@@ -136,6 +136,7 @@ export interface OnboardingProject {
   ownerEmail: string | null
   ownerShort: string
   startDate: string | null
+  firstInProgressDate?: string | null
   endDate: string | null
   actualGoLiveDate: string | null
   percentComplete: number
@@ -389,7 +390,12 @@ export async function fetchProjects(options?: {
 }
 
 export async function fetchAllZohoProjects(): Promise<OnboardingProject[]> {
-  return fetchProjects()
+  const [active, archived] = await Promise.all([fetchProjects(), fetchProjects({ status: 'archived' })])
+  const byId = new Map(active.map(project => [project.id, project]))
+  for (const project of archived) {
+    if (!byId.has(project.id)) byId.set(project.id, project)
+  }
+  return [...byId.values()]
 }
 
 // ---------------------------------------------------------------------------

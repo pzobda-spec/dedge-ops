@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '@/lib/supabase/server'
+import { formatInTimeZone } from 'date-fns-tz'
 import { EVENT_TYPES } from './eventTypes'
 
 export type ProjectEventType =
@@ -74,4 +75,32 @@ export async function getProjectTimeline(project_id: string): Promise<ProjectEve
 
   if (error) throw new Error(error.message)
   return (data ?? []) as ProjectEvent[]
+}
+
+export async function getFirstInProgressDates(): Promise<Map<string, string>> {
+  const dates = new Map<string, string>()
+  const pageSize = 1000
+
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabaseAdmin
+      .from('onboarding_events')
+      .select('occurred_at, onboarding_projects!inner(zoho_project_id)')
+      .eq('event_type', 'status_changed')
+      .eq('metadata->>to', 'in_progress')
+      .order('occurred_at')
+      .order('id')
+      .range(offset, offset + pageSize - 1)
+      .returns<{ occurred_at: string; onboarding_projects: { zoho_project_id: string | null } }[]>()
+
+    if (error) throw new Error(error.message)
+
+    for (const event of data) {
+      const zohoId = event.onboarding_projects.zoho_project_id
+      if (zohoId && !dates.has(zohoId)) {
+        dates.set(zohoId, formatInTimeZone(event.occurred_at, 'Europe/Paris', 'yyyy-MM-dd'))
+      }
+    }
+
+    if (data.length < pageSize) return dates
+  }
 }

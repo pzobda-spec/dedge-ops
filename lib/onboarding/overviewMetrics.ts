@@ -1,4 +1,5 @@
 import type { OnboardingProject } from '@/lib/zoho/projectsClient'
+import { getTtvMedian, getTtvSample } from './ttv'
 
 export interface OnboardingOverviewMetrics {
   active: number
@@ -9,7 +10,9 @@ export interface OnboardingOverviewMetrics {
   starts: number
   goLives: number
   averageTtvDays: number | null
+  medianTtvDays: number | null
   ttvSamples: number
+  ttvFallbackSamples: number
   ttvExcludedOverSixMonths: number
 }
 
@@ -27,10 +30,13 @@ export function getOnboardingOverviewMetrics(
     starts: 0,
     goLives: 0,
     averageTtvDays: null,
+    medianTtvDays: null,
     ttvSamples: 0,
+    ttvFallbackSamples: 0,
     ttvExcludedOverSixMonths: 0,
   }
   let ttvTotalDays = 0
+  const ttvDays: number[] = []
 
   for (const project of projects) {
     switch (project.status) {
@@ -45,21 +51,22 @@ export function getOnboardingOverviewMetrics(
     if (!project.actualGoLiveDate?.startsWith(`${month}-`)) continue
     metrics.goLives += 1
 
-    if (!project.startDate) continue
-    const [year, monthNumber, day] = project.startDate.split('-').map(Number)
+    const sample = getTtvSample(project)
+    if (!sample) continue
+    const [year, monthNumber, day] = sample.startDate.split('-').map(Number)
     const lastDayOfCutoffMonth = new Date(Date.UTC(year, monthNumber + 6, 0)).getUTCDate()
     const sixMonthCutoff = Date.UTC(year, monthNumber + 5, Math.min(day, lastDayOfCutoffMonth))
-    const liveTime = Date.parse(`${project.actualGoLiveDate}T00:00:00Z`)
-    if (Number.isFinite(sixMonthCutoff) && liveTime > sixMonthCutoff) {
+    if (sample.liveTime > sixMonthCutoff) {
       metrics.ttvExcludedOverSixMonths += 1
       continue
     }
-    const days = (liveTime - Date.parse(`${project.startDate}T00:00:00Z`)) / 86_400_000
-    if (!Number.isFinite(days) || days < 0) continue
-    ttvTotalDays += days
+    ttvTotalDays += sample.days
+    ttvDays.push(sample.days)
     metrics.ttvSamples += 1
+    if (sample.usesFallback) metrics.ttvFallbackSamples += 1
   }
 
   if (metrics.ttvSamples > 0) metrics.averageTtvDays = ttvTotalDays / metrics.ttvSamples
+  metrics.medianTtvDays = getTtvMedian(ttvDays)
   return metrics
 }

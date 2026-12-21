@@ -24,6 +24,7 @@ import type { OnboardingProject, ProjectStatus } from '@/lib/zoho/projectsClient
 import { formatDate } from '@/lib/utils/dates'
 import { IMPLEMENTATION_GROUP, isExcludedOnboardingOwner, normalizeOnboardingProjectOwner, resolveOwnerName } from '@/lib/onboarding/constants'
 import { CAPACITY_THRESHOLD, isActiveProject } from '@/lib/onboarding/workload'
+import { getTtvMedian, getTtvSample } from '@/lib/onboarding/ttv'
 import { useCurrentUser } from '@/lib/hooks/useCurrentUser'
 import { useLocale } from '@/lib/i18n/LocaleContext'
 import { translate } from '@/lib/i18n/translate'
@@ -169,7 +170,7 @@ export default function OnboardingPilotagePage() {
     setLoading(true)
     setError(null)
 
-    fetch('/api/zoho/projects', { signal: controller.signal })
+    fetch('/api/zoho/projects?view=metrics', { signal: controller.signal })
       .then(response => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
         return response.json() as Promise<{ projects?: OnboardingProject[]; meta?: { clientLinkage?: ClientLinkageMeta } }>
@@ -280,13 +281,16 @@ export default function OnboardingPilotagePage() {
     [dateRange, dimensionFilteredProjects, eventRange],
   )
   const currentTtvSamples = useMemo(() => getTtvSamples(currentLiveCohort), [currentLiveCohort])
-  const averageTtv = average(currentTtvSamples)
+  const currentTtvDays = currentTtvSamples.map(sample => sample.days)
+  const averageTtv = average(currentTtvDays)
+  const medianTtv = getTtvMedian(currentTtvDays)
+  const ttvFallbackSamples = currentTtvSamples.filter(sample => sample.usesFallback).length
   const previousRange = useMemo(() => eventRange ? previousPeriod(eventRange) : null, [eventRange])
   const previousLiveCohort = useMemo(
     () => getLiveCohort(dimensionFilteredProjects, previousRange),
     [dimensionFilteredProjects, previousRange],
   )
-  const previousAverageTtv = average(getTtvSamples(previousLiveCohort))
+  const previousAverageTtv = average(getTtvSamples(previousLiveCohort).map(sample => sample.days))
   const goLiveComparison = compareCount(currentLiveCohort.length, previousLiveCohort.length, Boolean(previousRange), locale)
   const ttvComparison = compareDuration(averageTtv, previousAverageTtv, Boolean(previousRange), locale)
 
@@ -539,11 +543,12 @@ export default function OnboardingPilotagePage() {
           <ErrorState message={rangeError} />
         ) : (
           <>
-            <section aria-label={t('Indicateurs clés')} className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            <section aria-label={t('Indicateurs clés')} className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-6">
               <KpiCard label={t('Projets actifs')} value={formatNumber(activeProjects.length, locale)} subtitle={t('Hors Live et Autre · Standby reste distinct')} />
               <KpiCard label={t('Comptes uniques')} value={formatNumber(uniqueAccounts, locale)} subtitle={countLabel(filteredProjects.length, locale, 'projet', 'project') + ' ' + t('dans le périmètre')} />
               <KpiCard label={t('À surveiller')} value={formatNumber(attentionProjects.length, locale)} subtitle={`${countLabel(blockedCount, locale, 'bloqué', 'blocked')} · ${overdueCount} ${t('en retard')} · ${highRiskCount} ${t('risque élevé')}`} accent={attentionProjects.length > 0 ? 'text-[#b7221b]' : undefined} />
-              <KpiCard label={t('TTV moyen réel')} value={formatDuration(averageTtv, locale)} subtitle={`${t('Sur')} ${countLabel(currentTtvSamples.length, locale, 'projet', 'project')} ${t('avec démarrage et live réels')}`} comparison={ttvComparison} />
+              <KpiCard label={t('TTV moyen')} value={formatDuration(averageTtv, locale)} subtitle={`${countLabel(currentTtvSamples.length, locale, 'projet', 'project')} · ${ttvFallbackSamples} ${t('avec date de début Zoho')}`} comparison={ttvComparison} />
+              <KpiCard label={t('TTV médian')} value={formatDuration(medianTtv, locale)} />
               <KpiCard label={t(dateRange ? 'Go-lives période' : 'Go-lives renseignés')} value={formatNumber(currentLiveCohort.length, locale)} subtitle={t(dateRange ? 'Champ Live date dans la période' : 'Projets avec une Live date Zoho')} comparison={goLiveComparison} accent="text-[#1c6437]" />
             </section>
 
@@ -718,7 +723,7 @@ function KpiCard({
 }: {
   label: string
   value: string
-  subtitle: string
+  subtitle?: string
   comparison?: ComparisonDisplay
   accent?: string
 }) {
@@ -733,7 +738,7 @@ function KpiCard({
     <article className="min-w-0 rounded-xl border border-[#e2e2e2] bg-white p-4 shadow-[0_4px_10px_rgba(36,25,55,0.05)] sm:p-5">
       <p className="min-h-8 text-xs font-semibold uppercase tracking-wide text-[#696969]">{label}</p>
       <p className={`mt-2 truncate text-3xl font-bold tracking-tight ${accent ?? 'text-[#1a1a1a]'}`}>{value}</p>
-      <p className="mt-2 min-h-8 text-xs leading-4 text-[#8a8a8a]">{subtitle}</p>
+      {subtitle && <p className="mt-2 min-h-8 text-xs leading-4 text-[#8a8a8a]">{subtitle}</p>}
       {comparison && <p className={`mt-2 text-[11px] font-semibold ${toneClass[comparison.tone]}`}>{comparison.text}</p>}
     </article>
   )
@@ -812,6 +817,8 @@ interface PersonRow {
   attention: number
   goLives: number
   averageTtv: number | null
+  medianTtv: number | null
+  ttvFallbackSamples: number
   chargePct: number
   satisfaction: number | null
   satisfactionResponses: number
@@ -820,8 +827,8 @@ interface PersonRow {
 function WorkloadSection({ rows, overloaded }: { rows: PersonRow[]; overloaded: number }) {
   const { locale, t } = useLocale()
   const headings = locale === 'en'
-    ? ['Person', 'Active', 'Accounts', 'To watch', 'Go-lives', 'Avg TTV', 'Satisfaction', 'Workload']
-    : ['Personne', 'Actifs', 'Comptes', 'À surveiller', 'Go-lives', 'TTV moyen', 'Satisfaction', 'Charge']
+    ? ['Person', 'Active', 'Accounts', 'To watch', 'Go-lives', 'Avg TTV', 'Median TTV', 'Zoho start date fallbacks', 'Satisfaction', 'Workload']
+    : ['Personne', 'Actifs', 'Comptes', 'À surveiller', 'Go-lives', 'TTV moyen', 'TTV médian', 'Replis sur date Zoho', 'Satisfaction', 'Charge']
   return (
     <section className="overflow-hidden rounded-xl border border-[#e2e2e2] bg-white shadow-[0_4px_10px_rgba(36,25,55,0.05)]" aria-labelledby="workload-title">
       <div className="flex flex-col gap-1 border-b border-[#e2e2e2] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
@@ -857,6 +864,8 @@ function WorkloadSection({ rows, overloaded }: { rows: PersonRow[]; overloaded: 
                     <td className={`px-4 py-3 text-center font-semibold tabular-nums ${row.attention > 0 ? 'text-[#b7221b]' : 'text-[#878787]'}`}>{row.attention}</td>
                     <td className="px-4 py-3 text-center font-semibold tabular-nums text-[#1c6437]">{row.goLives}</td>
                     <td className="px-4 py-3 text-center tabular-nums text-[#4a4a4a]">{formatDuration(row.averageTtv, locale)}</td>
+                    <td className="px-4 py-3 text-center tabular-nums text-[#4a4a4a]">{formatDuration(row.medianTtv, locale)}</td>
+                    <td className="px-4 py-3 text-center tabular-nums text-[#4a4a4a]">{row.ttvFallbackSamples}</td>
                     <td className="px-4 py-3 text-center">
                       <span className={row.satisfaction === null ? 'text-[#878787]' : scoreTextColor(row.satisfaction)}>{row.satisfaction === null ? '—' : `${row.satisfaction.toFixed(1)} / 5`}</span>
                       {row.satisfactionResponses > 0 && <span className="block text-[10px] text-[#8a8a8a]">{row.satisfactionResponses} {t('rép.')}</span>}
@@ -886,7 +895,9 @@ function WorkloadSection({ rows, overloaded }: { rows: PersonRow[]; overloaded: 
                   <PersonMetric label={t('À surveiller')} value={row.attention} alert={row.attention > 0} />
                   <PersonMetric label="Go-lives" value={row.goLives} success />
                   <PersonMetric label={t('Comptes')} value={row.accounts} />
-                  <PersonMetric label="TTV" value={formatDuration(row.averageTtv, locale)} />
+                  <PersonMetric label={t('TTV moyen')} value={formatDuration(row.averageTtv, locale)} />
+                  <PersonMetric label={t('TTV médian')} value={formatDuration(row.medianTtv, locale)} />
+                  <PersonMetric label={t('Replis sur date Zoho')} value={row.ttvFallbackSamples} />
                   <PersonMetric label={t('Satisfaction')} value={row.satisfaction === null ? '—' : row.satisfaction.toFixed(1)} />
                 </dl>
               </article>
@@ -1257,12 +1268,10 @@ function getLiveCohort(projects: OnboardingProject[], range: DateRange | null): 
   })
 }
 
-function getTtvSamples(projects: OnboardingProject[]): number[] {
+function getTtvSamples(projects: OnboardingProject[]) {
   return projects.flatMap(project => {
-    const liveDate = getActualGoLiveDate(project)
-    if (!project.startDate || !liveDate) return []
-    const duration = daysBetween(project.startDate, liveDate)
-    return duration >= 0 ? [duration] : []
+    const sample = getTtvSample(project)
+    return sample ? [sample] : []
   })
 }
 
@@ -1292,6 +1301,8 @@ function buildPerPerson(
   return [...grouped.entries()].map(([owner, ownerProjects]) => {
     const active = ownerProjects.planning.filter(isActiveProject).length
     const liveCohort = planningRange && !eventRange ? [] : getLiveCohort(ownerProjects.events, eventRange)
+    const ttvSamples = getTtvSamples(liveCohort)
+    const ttvDays = ttvSamples.map(sample => sample.days)
     const ownerSatisfaction = satisfaction.filter(row => resolveOwnerName(row.owner) === owner)
     return {
       owner,
@@ -1299,7 +1310,9 @@ function buildPerPerson(
       accounts: new Set(ownerProjects.planning.map(project => project.hotelName.trim()).filter(Boolean)).size,
       attention: ownerProjects.planning.filter(isAttentionProject).length,
       goLives: liveCohort.length,
-      averageTtv: average(getTtvSamples(liveCohort)),
+      averageTtv: average(ttvDays),
+      medianTtv: getTtvMedian(ttvDays),
+      ttvFallbackSamples: ttvSamples.filter(sample => sample.usesFallback).length,
       chargePct: Math.round((active / CAPACITY_THRESHOLD) * 100),
       satisfaction: averageScore(ownerSatisfaction, 'score_global'),
       satisfactionResponses: ownerSatisfaction.length,
@@ -1477,10 +1490,6 @@ function average(values: number[]): number | null {
 function averageScore(rows: SatisfactionRow[], key: keyof SatisfactionRow): number | null {
   const values = rows.map(row => row[key]).filter((value): value is number => typeof value === 'number' && value > 0)
   return average(values)
-}
-
-function daysBetween(from: string, to: string): number {
-  return Math.round((parseIsoDay(to).getTime() - parseIsoDay(from).getTime()) / DAY_MS)
 }
 
 function isoDay(date: Date): string {

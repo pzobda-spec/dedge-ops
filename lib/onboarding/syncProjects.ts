@@ -34,6 +34,8 @@ interface OnboardingEventInsert {
 }
 
 const EVENT_LOOKUP_BATCH_SIZE = 100
+const PROJECT_LOOKUP_BATCH_SIZE = 250
+const PROJECT_INSERT_BATCH_SIZE = 1000
 
 /**
  * Zoho exposes the go-live as a calendar date, without a time or timezone.
@@ -179,16 +181,18 @@ export async function syncOnboardingProjects(options?: {
   }
 
   const zohoIds = projects.map(project => project.id)
-  const { data: existingRows, error: existingError } = await supabaseAdmin
-    .from('onboarding_projects')
-    .select('id, zoho_project_id, zoho_status, commercial_plan, customer_tier, customer_type, dmbook_only, enabled_options')
-    .in('zoho_project_id', zohoIds)
-
-  if (existingError) throw new Error(existingError.message)
-
   const existingByZohoId = new Map<string, ExistingOnboardingProject>()
-  for (const row of (existingRows ?? []) as ExistingOnboardingProject[]) {
-    if (row.zoho_project_id) existingByZohoId.set(row.zoho_project_id, row)
+  for (let offset = 0; offset < zohoIds.length; offset += PROJECT_LOOKUP_BATCH_SIZE) {
+    const { data: existingRows, error: existingError } = await supabaseAdmin
+      .from('onboarding_projects')
+      .select('id, zoho_project_id, zoho_status, commercial_plan, customer_tier, customer_type, dmbook_only, enabled_options')
+      .in('zoho_project_id', zohoIds.slice(offset, offset + PROJECT_LOOKUP_BATCH_SIZE))
+
+    if (existingError) throw new Error(existingError.message)
+
+    for (const row of (existingRows ?? []) as ExistingOnboardingProject[]) {
+      if (row.zoho_project_id) existingByZohoId.set(row.zoho_project_id, row)
+    }
   }
 
   const now = new Date().toISOString()
@@ -243,16 +247,18 @@ export async function syncOnboardingProjects(options?: {
     }
   })
 
-  const { data: insertedRows, error: insertError } = await supabaseAdmin
-    .from('onboarding_projects')
-    .upsert(projectRows, { onConflict: 'zoho_project_id', ignoreDuplicates: true })
-    .select('id, zoho_project_id')
+  const insertedByZohoId = new Map<string, string>()
+  for (let offset = 0; offset < projectRows.length; offset += PROJECT_INSERT_BATCH_SIZE) {
+    const { data: insertedRows, error: insertError } = await supabaseAdmin
+      .from('onboarding_projects')
+      .upsert(projectRows.slice(offset, offset + PROJECT_INSERT_BATCH_SIZE), { onConflict: 'zoho_project_id', ignoreDuplicates: true })
+      .select('id, zoho_project_id')
 
-  if (insertError) throw new Error(insertError.message)
+    if (insertError) throw new Error(insertError.message)
 
-  const insertedByZohoId = new Map<string, ExistingOnboardingProject>()
-  for (const row of (insertedRows ?? []) as ExistingOnboardingProject[]) {
-    if (row.zoho_project_id) insertedByZohoId.set(row.zoho_project_id, row)
+    for (const row of insertedRows ?? []) {
+      if (row.zoho_project_id) insertedByZohoId.set(row.zoho_project_id, row.id)
+    }
   }
 
   const { error: upsertError } = await supabaseAdmin
@@ -273,7 +279,7 @@ export async function syncOnboardingProjects(options?: {
 
   const eventRows: OnboardingEventInsert[] = [
     ...createdProjects.map(project => ({
-      project_id: insertedByZohoId.get(project.id)?.id ?? project.id,
+      project_id: insertedByZohoId.get(project.id) ?? project.id,
       event_type: 'project_created' as const,
       event_label: 'Projet créé',
       actor_email: 'system',
@@ -291,7 +297,7 @@ export async function syncOnboardingProjects(options?: {
   // generated, while keeping subsequent syncs idempotent.
   const liveProjects = projects.filter(project => project.status === 'live')
   const liveProjectIds = liveProjects.map(
-    project => existingByZohoId.get(project.id)?.id ?? insertedByZohoId.get(project.id)?.id ?? project.id,
+    project => existingByZohoId.get(project.id)?.id ?? insertedByZohoId.get(project.id) ?? project.id,
   )
   const projectsWithGoLiveEvent = await getProjectIdsWithEvent(liveProjectIds, 'go_live')
 
