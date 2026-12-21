@@ -1,7 +1,5 @@
-// Roster implémentation courant, aligné sur la table `ob_capacity_rules`
-// (migration 20260905120000_plan_charge_attribution.sql). Lan est partie,
-// Deydra bascule CSM.
-export const IMPLEMENTATION_GROUP = ['Thuy-Tien', 'Dalia', 'Winli'] as const
+// Membres affichés dans les vues Onboarding, y compris sans projet Zoho.
+export const IMPLEMENTATION_GROUP = ['Thuy-Tien', 'Dalia', 'Winli', 'Pablo', 'Çaina', 'Sarah', 'Alexandre'] as const
 
 export const EXCLUDED_ONBOARDING_OWNERS = ['Bruno', 'Admin', 'Dominic', 'Lauren'] as const
 
@@ -19,6 +17,7 @@ export function resolveOwnerName(owner: string | null | undefined, email?: strin
   const normalized = trimmed.toLocaleLowerCase('fr-FR')
   const normalizedEmail = (email ?? '').trim().toLocaleLowerCase('fr-FR')
   if (WINLI_EMAILS.has(normalizedEmail) || WINLI_OWNER_ALIASES.has(normalized)) return 'Winli'
+  if (normalized === 'çaina' || normalized === 'caina') return 'Çaina'
   return trimmed || 'Non assigné'
 }
 
